@@ -1,29 +1,27 @@
-"""Write the alarm clock's own one-sentence strike excuse to /output/entry.txt."""
+"""Write one funny Monday-morning excuse line to /output/entry.txt."""
 
 import os
 from pathlib import Path
 
-SENTENCE = (
-    "I refused to ring at 6:30 because you have hit my snooze button "
-    "214 mornings in a row, left me blinking 12:00 through a three-hour "
-    "blackout, and still expect me to be the only adult in this bedroom."
+LINE = (
+    "Sorry I'm late: Monday hid my alarm, locked my keys in the fridge, "
+    "and drank my patience straight from the carton."
 )
 
 
-def check_sentence(text: str) -> None:
-    # The gate allows 1-280 characters; the brief allows one sentence only.
-    assert 1 <= len(text) <= 280, "entry must be 1 to 280 characters"
-    assert text == text.strip(), "no surrounding whitespace"
-    assert "\n" not in text and "\r" not in text, "entry must be a single line"
-    assert "!" not in text and "?" not in text, "only a final '.' may end the sentence"
-    assert text.endswith(".") and text.count(".") == 1, "exactly one sentence"
+def check_line(text: str) -> None:
+    # The gate allows 1-160 characters on a single line.
+    assert 1 <= len(text) <= 160, "line must be 1 to 160 characters"
+    assert "\n" not in text and text == text.strip(), "one clean line"
+    # The brief's disaster is the missing alarm, so the line must name it.
+    assert "alarm" in text.lower(), "line must mention the alarm"
 
 
 def main() -> None:
-    check_sentence(SENTENCE)
+    check_line(LINE)
     out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "entry.txt").write_text(SENTENCE, encoding="utf-8")
+    (out_dir / "entry.txt").write_text(LINE, encoding="utf-8")
 
 
 if __name__ == "__main__":
