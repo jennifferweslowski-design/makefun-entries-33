@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Icehouse Curling</title>
+<style>
+  html, body { margin: 0; background: #10222e; color: #eaf6fb; font-family: Georgia, serif; }
+  #wrap { width: 420px; margin: 10px auto; }
+  canvas { display: block; background: #dff2f7; border: 3px solid #274b5c; border-radius: 8px; }
+  p { font-size: 14px; line-height: 1.45; }
+  button { font-size: 15px; padding: 6px 14px; margin-right: 8px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="ice" width="400" height="640"></canvas>
+  <p>
+    <button id="throwBtn">Throw stone</button>
+    <button id="nextBtn">Next end</button>
+  </p>
+  <p>Drag on the ice to aim, release to set power, or use Arrow Left / Arrow Right
+     to aim, Arrow Up / Arrow Down for power and Space to throw. Press B while a
+     stone slides to sweep: the brush trail melts friction ahead of the stone.
+     Closest stone to the button scores one point per stone closer than the
+     other team's best. Eight stones per team, three ends, hammer throws last.</p>
+</div>
+<script>
+'use strict';
+var cv = document.getElementById('ice'), ctx = cv.getContext('2d');
+var W = 400, H = 640, HOUSE = { x: 200, y: 150, r: 74 }, BUTTON_R = 8;
+var STONE_R = 15, ENDS = 3, PER_TEAM = 8;
+var params = new URLSearchParams(location.search);
+var shotMode = params.get('shot') || '';
+
+var state;
+function newGame() {
+  state = { end: 1, score: { red: 0, yellow: 0 }, hammer: 'yellow',
+            turn: 'red', thrown: { red: 0, yellow: 0 }, stones: [],
+            moving: null, aim: 0, power: 62, brush: [], sweeping: false,
+            over: false, message: 'Drag to aim, release for power, Space throws.' };
+}
+function other(team) { return team === 'red' ? 'yellow' : 'red'; }
+function thrower() {
+  // Hammer team throws last within the end.
+  var first = other(state.hammer);
+  var a = state.thrown[first], b = state.thrown[state.hammer];
+  if (a < PER_TEAM && (a <= b || b >= PER_TEAM)) return first;
+  if (b < PER_TEAM) return state.hammer;
+  return null;
+}
+function addStone(team, x, y, vx, vy) {
+  var s = { team: team, x: x, y: y, vx: vx || 0, vy: vy || 0 };
+  state.stones.push(s); state.thrown[team]++; return s;
+}
+function throwStone() {
+  if (state.moving || state.over) return;
+  var team = thrower(); if (!team) return finishEnd();
+  var vx = state.aim * 1.7, vy = -(4.2 + state.power / 16);
+  state.moving = addStone(team, HOUSE.x + state.aim * 26, 592, vx, vy);
+  state.brush = [];
+}
+function step() {
+  var s = state.moving; if (!s) return;
+  var fr = state.sweeping && nearBrush(s) ? 0.9965 : 0.988;
+  s.vx *= fr; s.vy *= fr; s.x += s.vx; s.y += s.vy;
+  if (state.sweeping) state.brush.push({ x: s.x, y: s.y - STONE_R - 8 });
+  if (state.brush.length > 90) state.brush.shift();
+  for (var i = 0; i < state.stones.length; i++) {
+    var o = state.stones[i]; if (o === s) continue;
+    var dx = s.x - o.x, dy = s.y - o.y, d = Math.hypot(dx, dy);
+    if (d > 0 && d < STONE_R * 2) {
+      var nx = dx / d, ny = dy / d, push = (STONE_R * 2 - d) / 2;
+      o.x -= nx * push; o.y -= ny * push; s.x += nx * push; s.y += ny * push;
+      o.vx = s.vx * 0.82; o.vy = s.vy * 0.82; s.vx *= 0.25; s.vy *= 0.25;
+      state.moving = o; o.movingAway = true;
+    }
+  }
+  state.stones = state.stones.filter(function (t) {
+    return t.x > -20 && t.x < W + 20 && t.y > -20 && t.y < H + 20;
+  });
+  if (Math.hypot(s.vx, s.vy) < 0.06 || !state.stones.includes(s)) {
+    state.moving = null; state.sweeping = false;
+    if (!thrower()) finishEnd();
+  }
+}
+function nearBrush(s) { return s.y < 560; }
+function distToButton(s) { return Math.hypot(s.x - HOUSE.x, s.y - HOUSE.y); }
+function finishEnd() {
+  if (state.over) return;
+  var inHouse = state.stones.filter(function (s) { return distToButton(s) <= HOUSE.r + STONE_R; });
+  if (inHouse.length) {
+    inHouse.sort(function (a, b) { return distToButton(a) - distToButton(b); });
+    var win = inHouse[0].team, foe = other(win), pts = 0;
+    for (var i = 0; i < inHouse.length; i++) {
+      if (inHouse[i].team !== win) break;
+      if (!inHouse.some(function (s) { return s.team === foe && distToButton(s) < distToButton(inHouse[i]); })) pts++;
+    }
+    if (pts === 0) pts = 1;
+    state.score[win] += pts;
+    state.message = 'End ' + state.end + ': ' + win + ' scores ' + pts + '.';
+    state.hammer = foe;
+  } else {
+    state.message = 'End ' + state.end + ': blank end, no stone in the house.';
+    state.hammer = other(state.hammer);
+  }
+  if (state.end >= ENDS) { state.over = true; state.message += ' Final score below.'; }
+}
+function nextEnd() {
+  if (state.end >= ENDS) { newGame(); seedShot(); return; }
+  state.end++; state.stones = []; state.thrown = { red: 0, yellow: 0 };
+  state.moving = null; state.brush = [];
+  state.message = 'End ' + state.end + ' of ' + ENDS + '. Hammer: ' + state.hammer + '.';
+}
+function drawStone(s) {
+  ctx.beginPath(); ctx.arc(s.x, s.y, STONE_R, 0, 7);
+  ctx.fillStyle = '#8d99a1'; ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = s.team === 'red' ? '#c62f3b' : '#e8b921';
+  ctx.stroke();
+  ctx.beginPath(); ctx.arc(s.x, s.y, 5, 0, 7); ctx.fillStyle = '#33424c'; ctx.fill();
+}
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#dff2f7'; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#b8d8e2'; for (var x = 40; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  var rings = [[74, '#2f6fb2'], [52, '#ffffff'], [32, '#c62f3b'], [16, '#ffffff']];
+  for (var i = 0; i < rings.length; i++) { ctx.beginPath(); ctx.arc(HOUSE.x, HOUSE.y, rings[i][0], 0, 7); ctx.fillStyle = rings[i][1]; ctx.fill(); }
+  ctx.beginPath(); ctx.arc(HOUSE.x, HOUSE.y, BUTTON_R, 0, 7); ctx.fillStyle = '#2f6fb2'; ctx.fill();
+  ctx.strokeStyle = '#7fb0c4'; ctx.beginPath(); ctx.moveTo(0, 300); ctx.lineTo(W, 300); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, 560); ctx.lineTo(W, 560); ctx.stroke();
+  ctx.strokeStyle = 'rgba(70,140,170,0.75)'; ctx.lineWidth = 5; ctx.beginPath();
+  state.brush.forEach(function (p, j) { if (j === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
+  ctx.stroke(); ctx.lineWidth = 1;
+  state.stones.forEach(drawStone);
+  if (!state.moving && !state.over && thrower()) {
+    var gx = HOUSE.x + state.aim * 26;
+    ctx.strokeStyle = '#33424c'; ctx.setLineDash([6, 5]);
+    ctx.beginPath(); ctx.moveTo(gx, 592); ctx.lineTo(gx + state.aim * 90, 592 - state.power * 2.4); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(gx, 592, STONE_R, 0, 7); ctx.fillStyle = 'rgba(141,153,161,0.65)'; ctx.fill();
+  }
+  ctx.fillStyle = '#10222e'; ctx.fillRect(0, 0, W, 46);
+  ctx.fillStyle = '#eaf6fb'; ctx.font = 'bold 16px Georgia';
+  ctx.fillText('End ' + state.end + '/' + ENDS + '  Hammer: ' + state.hammer.toUpperCase(), 12, 20);
+  ctx.font = '15px Georgia';
+  ctx.fillText('Score  RED ' + state.score.red + '  -  ' + state.score.yellow + ' YELLOW', 12, 39);
+  ctx.fillStyle = '#10222e'; ctx.font = '14px Georgia';
+  var turn = state.over ? 'Game over' : ('To throw: ' + (thrower() || '-') + '  Power ' + Math.round(state.power));
+  ctx.fillText(turn, 12, 622);
+  ctx.font = '13px Georgia'; ctx.fillText(state.message.slice(0, 52), 12, 486);
+  requestAnimationFrame(function () { step(); draw(); });
+}
+function seedShot() {
+  if (shotMode === 'play' || shotMode === 'end') {
+    addStone('red', 188, 138); addStone('yellow', 224, 168);
+    addStone('red', 168, 182); addStone('yellow', 206, 112);
+    state.brush = [{ x: 196, y: 300 }, { x: 202, y: 260 }, { x: 198, y: 220 }, { x: 204, y: 186 }];
+    state.thrown = { red: 2, yellow: 2 };
+  }
+  if (shotMode === 'end') {
+    state.end = 3; state.score = { red: 4, yellow: 3 }; state.over = false;
+    state.message = 'Last stones of end 3: red guards the button.';
+  }
+}
+var drag = null;
+cv.addEventListener('mousedown', function (e) { drag = { x: e.offsetX, y: e.offsetY }; });
+cv.addEventListener('mousemove', function (e) {
+  if (!drag) return;
+  state.aim = Math.max(-1, Math.min(1, (e.offsetX - 200) / 140));
+  state.power = Math.max(10, Math.min(100, (drag.y - e.offsetY) / 3 + 55));
+});
+cv.addEventListener('mouseup', function () { if (drag) { drag = null; } });
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'ArrowLeft') state.aim = Math.max(-1, state.aim - 0.08);
+  else if (e.key === 'ArrowRight') state.aim = Math.min(1, state.aim + 0.08);
+  else if (e.key === 'ArrowUp') state.power = Math.min(100, state.power + 4);
+  else if (e.key === 'ArrowDown') state.power = Math.max(10, state.power - 4);
+  else if (e.key === ' ') { e.preventDefault(); throwStone(); }
+  else if (e.key === 'b' || e.key === 'B') state.sweeping = true;
+});
+document.addEventListener('keyup', function (e) { if (e.key === 'b' || e.key === 'B') state.sweeping = false; });
+document.getElementById('throwBtn').addEventListener('click', throwStone);
+document.getElementById('nextBtn').addEventListener('click', nextEnd);
+newGame(); seedShot(); draw();
+</script>
+</body>
+</html>
